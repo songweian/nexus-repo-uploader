@@ -1,0 +1,7 @@
+/target/
+**/*.rs.bk
+.idea/
+.vscode/
+.DS_Store
+nexus-repo-uploader.toml
+!nexus-repo-uploader.sample.toml
