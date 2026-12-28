@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-unix:
     strategy:
       fail-fast: false
       matrix:
@@ -18,23 +18,9 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: nexus-repo-uploader-linux-x86_64
-            archive: tar.gz
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact: nexus-repo-uploader-linux-aarch64
-            archive: tar.gz
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact: nexus-repo-uploader-macos-aarch64
-            archive: tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact: nexus-repo-uploader-macos-x86_64
-            archive: tar.gz
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact: nexus-repo-uploader-windows-x86_64
-            archive: zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -43,30 +29,67 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package (unix)
-        if: matrix.archive == 'tar.gz'
+      - name: Package
         shell: bash
         run: |
           mkdir -p dist/pkg
           cp "target/${{ matrix.target }}/release/nexus-repo-uploader" dist/pkg/
           cp README.md LICENSE dist/pkg/
           tar -C dist/pkg -czf "dist/${{ matrix.artifact }}.tar.gz" .
-      - name: Package (windows)
-        if: matrix.archive == 'zip'
-        shell: bash
-        run: |
-          mkdir -p dist/pkg
-          cp "target/${{ matrix.target }}/release/nexus-repo-uploader.exe" dist/pkg/
-          cp README.md LICENSE dist/pkg/
-          cd dist/pkg
-          7z a "../${{ matrix.artifact }}.zip" .
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: dist/${{ matrix.artifact }}.*
+          path: dist/${{ matrix.artifact }}.tar.gz
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/arm dist/intel
+          cp target/aarch64-apple-darwin/release/nexus-repo-uploader dist/arm/
+          cp target/x86_64-apple-darwin/release/nexus-repo-uploader dist/intel/
+          cp README.md LICENSE dist/arm/ dist/intel/
+          tar -C dist/arm -czf dist/nexus-repo-uploader-macos-aarch64.tar.gz .
+          tar -C dist/intel -czf dist/nexus-repo-uploader-macos-x86_64.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-repo-uploader-macos
+          path: dist/*.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/pkg
+          cp target/x86_64-pc-windows-msvc/release/nexus-repo-uploader.exe dist/pkg/
+          cp README.md LICENSE dist/pkg/
+          cd dist/pkg
+          7z a ../nexus-repo-uploader-windows-x86_64.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-repo-uploader-windows-x86_64
+          path: dist/nexus-repo-uploader-windows-x86_64.zip
 
   publish:
-    needs: build
+    needs: [build-unix, build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -76,5 +99,7 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
           files: dist/*
           generate_release_notes: true
+          fail_on_unmatched_files: true
